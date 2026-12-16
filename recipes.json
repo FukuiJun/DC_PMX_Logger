@@ -1,0 +1,16 @@
+{
+  "file_version": "2026-12-16-01",
+  "recipes": [
+    {
+      "name": "ModelX_SOC30",
+      "cv_voltage_V": 3.750,
+      "cc_current_A": 0.500,
+      "term_current_A": 0.025,
+      "timer_limit_min": 120,
+      "capacity_limit_mAh": 600,
+      "start_voltage_min_V": 3.000,
+      "start_voltage_max_V": 3.700,
+      "ovp_V": 3.900
+    }
+  ]
+}
