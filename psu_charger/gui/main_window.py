@@ -12,7 +12,7 @@ from PySide6.QtCore import QObject, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QColor, QPainter
 from PySide6.QtWidgets import (
     QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
-    QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
+    QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from .. import APP_NAME, __version__, buzzer
@@ -277,10 +277,8 @@ class MainWindow(QMainWindow):
     # ================================================================ 画面の組み立て
     def _build_ui(self) -> None:
         self.setStyleSheet(T.STYLE)
-        self.stack = QStackedWidget()
-        self.setCentralWidget(self.stack)
-        self.stack.addWidget(self._build_main_page())
-        self.stack.addWidget(self._build_result_page())
+        self.showing_result = False
+        self.setCentralWidget(self._build_main_page())
 
     def _build_band(self) -> QFrame:
         """上部の黒い帯（電源の銘板の帯に合わせる）。アプリ名と接続状態。"""
@@ -426,8 +424,46 @@ class MainWindow(QMainWindow):
         lamps.addWidget(self.alarm_lamp)
         lamps.addStretch(1)
         g.addLayout(lamps, 4, 0, 1, 2)
+        vsep = QFrame()
+        vsep.setFrameShape(QFrame.Shape.VLine)
+        vsep.setStyleSheet(f"color: {T.DISPLAY_LINE};")
+        g.addWidget(vsep, 0, 2, 5, 1)
+        g.addWidget(self._build_judge(), 0, 3, 5, 1)
         g.setColumnStretch(0, 1)
+        self.display = disp
         return disp
+
+    def _build_judge(self) -> QWidget:
+        """表示窓の右側の判定欄（F-07）。画面は切り替えず、ここに OK / NG を出す。"""
+        box = QWidget()
+        box.setFixedWidth(250)
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        t = QLabel("JUDGE  判定")
+        t.setFont(T.label_font(11))
+        t.setStyleSheet(f"color: {T.LED_LABEL};")
+        lay.addWidget(t)
+        lay.addStretch(1)
+        # 判定は離れても読み違えないよう、7 セグメントではなく太字で大きく出す
+        self.res_big = QLabel("")
+        self.res_big.setFont(_font(96, True))
+        self.res_big.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self.res_big)
+        self.res_reason = QLabel("")
+        self.res_reason.setFont(_font(20, True))
+        self.res_reason.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.res_reason.setWordWrap(True)
+        lay.addWidget(self.res_reason)
+        self.res_info = QLabel("")
+        self.res_info.setFont(_font(12))
+        self.res_info.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.res_info.setWordWrap(True)
+        self.res_info.setStyleSheet(f"color: {T.LED_LABEL};")
+        lay.addWidget(self.res_info)
+        lay.addStretch(1)
+        self._clear_judge()
+        return box
 
     def _build_main_page(self) -> QWidget:
         page = QWidget()
@@ -466,9 +502,25 @@ class MainWindow(QMainWindow):
         self.stop_btn.setMinimumSize(260, 78)
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self.on_stop_clicked)
-        ops.addWidget(self.hint_label, 1)
+        self.res_warn = QLabel("")
+        self.res_warn.setObjectName("warnBox")
+        self.res_warn.setFont(_font(14, True))
+        self.res_warn.setWordWrap(True)
+        self.res_warn.setVisible(False)
+        self.confirm_btn = QPushButton("確認")
+        self.confirm_btn.setObjectName("confirmBtn")
+        self.confirm_btn.setFont(_font(26, True))
+        self.confirm_btn.setMinimumSize(536, 78)
+        self.confirm_btn.setVisible(False)
+        self.confirm_btn.clicked.connect(self.on_confirm_clicked)
+        hints = QVBoxLayout()
+        hints.setSpacing(6)
+        hints.addWidget(self.res_warn)
+        hints.addWidget(self.hint_label)
+        ops.addLayout(hints, 1)
         ops.addWidget(self.start_btn)
         ops.addWidget(self.stop_btn)
+        ops.addWidget(self.confirm_btn)
         body.addLayout(ops, 2, 0, 1, 2)
 
         body.setColumnStretch(0, 2)
@@ -504,69 +556,6 @@ class MainWindow(QMainWindow):
         self._vs: list[float] = []
         self._is: list[float] = []
         return self.plot
-
-    def _build_result_page(self) -> QWidget:
-        """結果画面: 画面全体を OK の緑 / NG の赤にし、中央に表示窓風の大きな OK / NG。"""
-        page = QWidget()
-        page.setObjectName("resultBg")
-        page.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.result_page = page
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(40, 30, 40, 30)
-        lay.setSpacing(14)
-
-        win = QFrame()
-        win.setObjectName("display")
-        wl = QHBoxLayout(win)
-        wl.setContentsMargins(40, 10, 40, 10)
-        # 判定は離れても読み違えないよう、7 セグメントではなく太字で大きく出す
-        self.res_big = QLabel("")
-        self.res_big.setFont(_font(150, True))
-        self.res_big.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.res_big.setMinimumWidth(520)
-        wl.addWidget(self.res_big)
-        self.res_window = win
-
-        self.res_reason = QLabel("")
-        self.res_reason.setFont(_font(40, True))
-        self.res_reason.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.res_reason.setWordWrap(True)
-        self.res_ids = QLabel("")
-        self.res_ids.setFont(_font(28, True))
-        self.res_ids.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.res_info = QLabel("")
-        self.res_info.setFont(_font(22))
-        self.res_info.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.res_info.setWordWrap(True)
-        self.res_note = QLabel("")
-        self.res_note.setFont(_font(18, True))
-        self.res_note.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.res_note.setWordWrap(True)
-        self.res_warn = QLabel("")
-        self.res_warn.setObjectName("warnBox")
-        self.res_warn.setFont(_font(16, True))
-        self.res_warn.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.res_warn.setWordWrap(True)
-        self.confirm_btn = QPushButton("確認")
-        self.confirm_btn.setFont(_font(30, True))
-        self.confirm_btn.setMinimumSize(340, 96)
-        self.confirm_btn.clicked.connect(self.on_confirm_clicked)
-
-        lay.addStretch(1)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        row.addWidget(win)
-        row.addStretch(1)
-        lay.addLayout(row)
-        for w in (self.res_reason, self.res_ids, self.res_info, self.res_note, self.res_warn):
-            lay.addWidget(w)
-        lay.addStretch(1)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        row.addWidget(self.confirm_btn)
-        row.addStretch(1)
-        lay.addLayout(row)
-        return page
 
     # ================================================================ ファイルの読み込み
     def _load_files(self) -> None:
@@ -669,6 +658,8 @@ class MainWindow(QMainWindow):
         """スタートを押せない理由（押せるなら None）。"""
         if self.session is not None:
             return "充電中です"
+        if self.showing_result:
+            return "電池を外してから［確認］を押してください"
         if self.config_error:
             return self.config_error
         if self.psu is None:
@@ -686,6 +677,7 @@ class MainWindow(QMainWindow):
         charging = self.session is not None
         self.start_btn.setEnabled(reason is None)
         self.hint_label.setText("" if (reason is None or charging) else reason)
+        self.hint_label.setStyleSheet(f"color: {T.TEXT};" if self.showing_result else "")
 
     # ================================================================ 接続（F-01）
     def _set_conn_status(self, text: str, color: str, idn: str = "") -> None:
@@ -865,26 +857,35 @@ class MainWindow(QMainWindow):
         self._show_result(res)
 
     # ================================================================ 結果（F-07）
+    def _clear_judge(self) -> None:
+        self.res_big.setText("--")
+        self.res_big.setStyleSheet(f"color: {T.LED_DIM};")
+        self.res_reason.setText("")
+        self.res_info.setText("")
+
     def _show_result(self, sr: SessionResult) -> None:
+        """結果は画面を切り替えず、表示窓の右側の判定欄に出す。"""
         r = sr.result
-        color = T.OK if r.ok else T.NG
-        self.result_page.setStyleSheet(f"QWidget#resultBg {{ background: {color}; }}")
-        for w in (self.res_reason, self.res_ids, self.res_info, self.res_note):
-            w.setStyleSheet("color: white; background: transparent;")
-        text = "OK" if r.ok else "NG"
-        self.res_big.setText(text)
-        self.res_big.setStyleSheet(f"color: {T.LED if r.ok else T.NG_LED}; background: transparent;")
+        self.showing_result = True
+        self.m_disp.set("")          # 出力は OFF なので CV / CC ランプは消す
+        self.res_big.setText("OK" if r.ok else "NG")
+        self.res_big.setStyleSheet(f"color: {T.LED if r.ok else T.NG_LED};")
         self.res_reason.setText("" if r.ok else r.reason)
-        self.res_reason.setVisible(not r.ok)
-        lot, serial = self.lot_edit.text().strip(), self.serial_edit.text().strip()
-        self.res_ids.setText(f"ロット番号 {lot}　　製造番号 {serial}")
-        self.res_info.setText(f"充電時間 {format_elapsed(r.duration_s)}　　充電容量 {r.capacity_mAh:.1f} mAh"
-                              + (f"\n{r.detail}" if (r.detail and not r.ok) else ""))
-        self.res_note.setText("電源の出力は OFF です。電池を外してから［確認］を押してください。" if r.ok else
-                              "この電池は出荷せず、NG 品として分けてください。")
+        self.res_reason.setStyleSheet(f"color: {T.NG_LED};")
+        self.res_info.setText(r.detail if (r.detail and not r.ok) else "")
+        self.display.setStyleSheet(f"QFrame#display {{ border: 6px solid {T.OK if r.ok else T.NG}; }}")
         self.res_warn.setText("\n".join(sr.warnings))
         self.res_warn.setVisible(bool(sr.warnings))
-        self.stack.setCurrentIndex(1)
+        # 結果を確認するまで入力はロックしたまま
+        self.lot_edit.setReadOnly(True)
+        self.serial_edit.setReadOnly(True)
+        self.recipe_combo.setEnabled(False)
+        self.start_btn.setVisible(False)
+        self.stop_btn.setVisible(False)
+        self.confirm_btn.setVisible(True)
+        self.update_start_enabled()
+        self.hint_label.setText("電源の出力は OFF です。電池を外してから［確認］を押してください。" if r.ok else
+                                "この電池は出荷せず、NG 品として分けてください。")
         self.confirm_btn.setFocus()
         if r.ok:
             buzzer.beep_ok()
@@ -892,8 +893,17 @@ class MainWindow(QMainWindow):
             buzzer.beep_ng()
 
     def on_confirm_clicked(self) -> None:
-        """F-07: 待機画面に戻り、製造番号の欄を空にしてカーソルを移す。"""
-        self.stack.setCurrentIndex(0)
+        """F-07: 待機状態に戻し、製造番号の欄を空にしてカーソルを移す。"""
+        self.showing_result = False
+        self._clear_judge()
+        self.display.setStyleSheet("")
+        self.res_warn.setVisible(False)
+        self.confirm_btn.setVisible(False)
+        self.start_btn.setVisible(True)
+        self.stop_btn.setVisible(True)
+        self.lot_edit.setReadOnly(False)
+        self.serial_edit.setReadOnly(False)
+        self.recipe_combo.setEnabled(True)
         self.serial_edit.clear()
         self.serial_edit.setFocus()
         self.update_start_enabled()

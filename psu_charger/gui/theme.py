@@ -141,6 +141,10 @@ QPushButton#startBtn:disabled, QPushButton#stopBtn:disabled {{
     background: {KEY}; color: {KEY_TEXT}; border: 2px solid {PANEL_LINE};
 }}
 
+QPushButton#confirmBtn {{
+    background: {BAND}; color: {BAND_TEXT}; border: 2px solid #000000; border-radius: 12px;
+}}
+QPushButton#confirmBtn:hover {{ background: #34383B; }}
 QLabel#hint {{ color: {ALARM}; }}
 QLabel#warnBox {{ background: {WARN_BG}; color: {WARN_TEXT}; border-radius: 6px; padding: 8px; }}
 """

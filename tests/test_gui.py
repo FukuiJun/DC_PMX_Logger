@@ -164,12 +164,15 @@ def test_full_flow_and_duplicate_check(qapp, app_dir):
     w.lot_edit.setText("L2612A")
 
     assert run_charge(qapp, w, "000123")
-    assert w.stack.currentIndex() == 1
+    # 画面は切り替えず、表示窓の右側に判定を出す。確認までは次を始められない
+    assert w.showing_result and w.confirm_btn.isVisibleTo(w) and not w.start_btn.isVisibleTo(w)
     assert w.res_big.text() == "OK"
-    assert "000123" in w.res_ids.text() and "L2612A" in w.res_ids.text()
+    assert w.serial_edit.isReadOnly() and w.start_block_reason() is not None
+    assert w.v_disp.value.text() != w.v_disp.placeholder     # 最後の値は残る
     assert w.sim.output is False
     w.on_confirm_clicked()
-    assert w.stack.currentIndex() == 0 and w.serial_edit.text() == ""
+    assert not w.showing_result and w.res_big.text() == "--" and w.serial_edit.text() == ""
+    assert w.start_btn.isVisibleTo(w) and not w.confirm_btn.isVisibleTo(w)
     assert w.serial_edit.hasFocus() or not w.isActiveWindow()
 
     # 同じ製造番号: 確認が出て、「いいえ」なら始まらない
