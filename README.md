@@ -181,6 +181,8 @@ python -m psu_charger.device.simulator --port 5025 --capacity 60
 
 Windows で `build.bat` を実行すると、テストのあと `dist\PSU-Charger\` に配布用フォルダができます（exe・config.ini・recipes.json・README.md）。
 
+GitHub Actions でも、テストが通ったあとに Windows で exe をビルドし、模擬電源で起動できることを確かめてから、配布用フォルダを成果物（Artifacts、`PSU-Charger-<コミット>`、30 日間保存）としてアップロードします。Actions の実行結果の画面からダウンロードできます。
+
 ### 3.4 ソースの構成
 
 | ファイル | 役割 |
