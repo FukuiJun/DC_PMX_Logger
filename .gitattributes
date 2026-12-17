@@ -1,0 +1,4 @@
+# 仕様 5.2: config.ini は CRLF、recipes.json は LF
+config.ini text eol=crlf
+recipes.json text eol=lf
+*.bat text eol=crlf
