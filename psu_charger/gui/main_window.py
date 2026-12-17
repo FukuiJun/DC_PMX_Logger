@@ -154,12 +154,13 @@ class Lamp(QWidget):
 class ValueDisplay(QWidget):
     """表示窓の中の数値 1 つ（小ラベル＋7 セグメントの数字＋単位）。"""
 
-    def __init__(self, title: str, unit: str, pt: int, unit_pt: int = 22, placeholder: str = "-.---") -> None:
+    def __init__(self, title: str, unit: str, pt: int, unit_pt: int = 22, placeholder: str = "-.---",
+                 gap: int = 4) -> None:
         super().__init__()
         self.placeholder = placeholder
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(2)
+        lay.setSpacing(gap)          # 見出しと数字の間
         t = QLabel(title)
         t.setFont(T.label_font(11))
         t.setStyleSheet(f"color: {T.LED_LABEL};")
@@ -393,8 +394,8 @@ class MainWindow(QMainWindow):
         g.setContentsMargins(26, 18, 26, 18)
         g.setHorizontalSpacing(28)
         g.setVerticalSpacing(10)
-        self.v_disp = ValueDisplay("VOLTAGE  電圧", "V", 80, 34)
-        self.i_disp = ValueDisplay("CURRENT  電流", "A", 80, 34)
+        self.v_disp = ValueDisplay("VOLTAGE  電圧", "V", 72, 32, gap=12)
+        self.i_disp = ValueDisplay("CURRENT  電流", "A", 72, 32, gap=12)
         self.q_disp = ValueDisplay("CAPACITY  充電容量", "mAh", 36, 18, placeholder="---.-")
         self.t_disp = ValueDisplay("TIME  経過時間", "", 36, placeholder="-:--:--")
         cv, cc = Lamp("CV"), Lamp("CC")
@@ -408,6 +409,7 @@ class MainWindow(QMainWindow):
         mode_col.addStretch(1)
         g.addWidget(self.v_disp, 0, 0)
         g.addWidget(self.i_disp, 1, 0)
+        self.i_disp.setContentsMargins(0, 14, 0, 0)    # 電圧の数字と「CURRENT」の間
         g.addLayout(mode_col, 0, 1, 2, 1)
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.HLine)
