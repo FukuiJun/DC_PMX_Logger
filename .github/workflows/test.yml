@@ -80,7 +80,7 @@ jobs:
       - name: PyInstaller でビルド
         run: pyinstaller --noconfirm --clean psu_charger.spec
 
-      - name: 起動確認（模擬電源で起動し、接続できたことを app.log で確かめる）
+      - name: 起動確認（模擬電源で起動し、接続できたこととフォントを読めたことを app.log で確かめる）
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
@@ -97,6 +97,9 @@ jobs:
           Get-Content $log -Encoding utf8
           if (-not (Select-String -Path $log -Pattern "電源に接続: SIM" -Encoding utf8 -Quiet)) {
             Write-Error "app.log に接続成功の記録がありません"
+          }
+          if (Select-String -Path $log -Pattern "フォントを読み込めません" -Encoding utf8 -Quiet) {
+            Write-Error "exe に同梱したフォントを読み込めていません"
           }
 
       - name: 配布フォルダをアップロード

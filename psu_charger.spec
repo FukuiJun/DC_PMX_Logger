@@ -13,7 +13,8 @@ a = Analysis(
     [str(ROOT / "main.py")],
     pathex=[str(ROOT)],
     binaries=[],
-    datas=[],
+    # 7 セグメント表示のフォント（SIL Open Font License。OFL.txt も同梱）
+    datas=[(str(ROOT / "psu_charger" / "fonts"), "psu_charger/fonts")],
     hiddenimports=["serial.tools.list_ports"],
     hookspath=[],
     runtime_hooks=[],
