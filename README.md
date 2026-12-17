@@ -166,6 +166,8 @@ python -m psu_charger            rem アプリ起動（--windowed で最大化�
 python -m pytest -q              rem 自動テスト
 ```
 
+GitHub Actions（`.github/workflows/test.yml`）でも、プッシュ・PR ごとに Windows（Python 3.11 / 3.13）と Linux で自動テストを実行します。
+
 ### 3.2 実機なしで試す（模擬電源）
 
 - config.ini の `interface = sim` にすると、アプリの中の模擬電源で動きます（`[simulator]` で電池の容量・初期 SOC・内部抵抗・未接続を設定。既定は 60 mAh で 2〜3 分で終わります）
