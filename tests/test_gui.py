@@ -260,6 +260,24 @@ def test_segment_font_is_bundled_and_loads(qapp):
     assert theme.seg_font(40).family() == theme.SEG7
 
 
+def test_segment_digits_are_not_clipped(qapp, app_dir):
+    """7 セグメントの数字（経過時間「0:00:00」など）が欄の幅に収まり、見切れない。"""
+    from psu_charger.gui import theme
+    from psu_charger.gui.main_window import _ghost
+    theme.load_fonts()
+    w = make_window(qapp, app_dir, VirtualClock())
+    w.resize(1440, 940)
+    w.show()
+    w.t_disp.set("10:59:59")
+    w.q_disp.set("1234.5")
+    qapp.processEvents()
+    for d in (w.v_disp, w.i_disp, w.q_disp, w.t_disp):
+        seg = d.value
+        need = max(seg._fm.horizontalAdvance(seg.text()), seg._fm.horizontalAdvance(_ghost(seg.text())))
+        assert seg.width() >= need, (seg.text(), seg.width(), need)
+    close_window(qapp, w)
+
+
 def test_lamps_follow_state(qapp, app_dir):
     """電源のパネルと同じく、LAN・OUTPUT・CV/CC・ALARM のランプが状態に合わせて点く。"""
     clock = VirtualClock()
