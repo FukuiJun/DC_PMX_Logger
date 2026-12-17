@@ -212,7 +212,7 @@ def test_inputs_locked_while_charging_and_stop(qapp, app_dir):
     assert w.session is not None
     assert not w.recipe_combo.isEnabled() and w.lot_edit.isReadOnly() and w.serial_edit.isReadOnly()
     assert not w.start_btn.isEnabled() and w.stop_btn.isEnabled()
-    pump(qapp, lambda: w.v_disp.value.text() != "---", 5)
+    pump(qapp, lambda: w.v_disp.value.text() != w.v_disp.placeholder, 5)
     assert sim.output is True
     w.on_stop_clicked()
     assert pump(qapp, lambda: w.session is None, 5)
@@ -246,3 +246,29 @@ def test_close_while_charging(qapp, app_dir):
     assert w.psu is None
     rows = (app_dir / "log" / "L1" / "summary_L1.csv").read_text(encoding="utf-8-sig").splitlines()
     assert "手動停止" in rows[-1]
+
+
+def test_segment_font_is_bundled_and_loads(qapp):
+    """7 セグメント表示のフォントを同梱し、読み込める（ライセンスファイルも同梱）。"""
+    from psu_charger.gui import theme
+    assert (theme.FONT_DIR / "OFL.txt").is_file()
+    theme.load_fonts()
+    assert theme.SEG7 in theme._loaded
+    assert theme.seg_font(40).family() == theme.SEG7
+
+
+def test_lamps_follow_state(qapp, app_dir):
+    """電源のパネルと同じく、LAN・OUTPUT・CV/CC・ALARM のランプが状態に合わせて点く。"""
+    clock = VirtualClock()
+    w = make_window(qapp, app_dir, clock)
+    assert w.lan_lamp.is_on() and not w.alarm_lamp.is_on() and not w.out_lamp.is_on()
+    w._set_charging_ui(True)
+    assert w.out_lamp.is_on()
+    w._set_charging_ui(False)
+    w.m_disp.set("CV")
+    assert w.m_disp.cv.is_on() and not w.m_disp.cc.is_on()
+    w.m_disp.set("CC")
+    assert w.m_disp.cc.is_on() and not w.m_disp.cv.is_on()
+    w._on_connect_failed("応答なし")
+    assert w.alarm_lamp.is_on() and not w.lan_lamp.is_on()
+    close_window(qapp, w)

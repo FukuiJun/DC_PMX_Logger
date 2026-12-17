@@ -51,9 +51,11 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtGui import QFont
     from PySide6.QtWidgets import QApplication
 
+    from . import theme
     from .main_window import AppContext, MainWindow
 
     app = QApplication(sys.argv[:1])
+    theme.load_fonts()
     f = QFont()
     f.setPointSize(12)
     app.setFont(f)

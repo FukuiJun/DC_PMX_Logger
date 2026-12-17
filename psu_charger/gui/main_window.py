@@ -1,4 +1,4 @@
-"""作業者画面（7章、F-01〜F-09）。"""
+"""作業者画面（F-01〜F-09）。デザインは電源 PMX18-5A の前面パネルに合わせている（theme.py）。"""
 
 from __future__ import annotations
 
@@ -8,11 +8,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pyqtgraph as pg
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QCloseEvent, QFont
+from PySide6.QtCore import QObject, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QCloseEvent, QColor, QPainter
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
-    QMessageBox, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
+    QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
+    QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from .. import APP_NAME, __version__, buzzer
@@ -24,15 +24,16 @@ from ..inputs import check_lot, check_serial
 from ..recipes import Recipe, RecipeBook, RecipeFileError, load_recipes
 from ..session import ChargeSession, SessionResult
 from ..state import load_state, save_state
+from . import theme as T
 
 log = logging.getLogger(__name__)
 
 CONNECT_ERROR_TEXT = "電源に接続できません。電源の電源とケーブルを確認してください"
 
-GREEN = "#1b8a3a"
-RED = "#c62828"
-GRAY = "#666666"
-ORANGE = "#b36b00"
+# 接続状態の文字色（上部の黒い帯の上で読める色）
+GREEN = T.LED
+RED = "#FF6B57"
+GRAY = T.BAND_SUB
 
 
 @dataclass
@@ -60,11 +61,7 @@ class _Bridge(QObject):
     connect_failed = Signal(str)
 
 
-def _font(pt: int, bold: bool = False) -> QFont:
-    f = QFont()
-    f.setPointSize(pt)
-    f.setBold(bold)
-    return f
+_font = T.font
 
 
 def format_elapsed(sec: float) -> str:
@@ -72,29 +69,131 @@ def format_elapsed(sec: float) -> str:
     return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"
 
 
-class ValueDisplay(QFrame):
-    """数値表示 1 つ（見出し＋大きな数値＋単位）。"""
+def _ghost(text: str) -> str:
+    """7 セグメントの「消灯している部分」を描くための文字列（数字と - を 8 に）。"""
+    return "".join("8" if (c.isdigit() or c == "-") else c for c in text)
 
-    def __init__(self, title: str, unit: str) -> None:
+
+class SegmentText(QWidget):
+    """7 セグメント LED 風の数字。消灯セグメントをうっすら描いた上に点灯部分を描く。"""
+
+    def __init__(self, pt: int, color: str = T.LED, family: str = T.SEG7, text: str = "",
+                 align: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignRight) -> None:
         super().__init__()
-        self.setFrameShape(QFrame.Shape.StyledPanel)
+        self._align = align | Qt.AlignmentFlag.AlignVCenter
+        self._font = T.seg_font(pt, family)
+        self._color = QColor(color)
+        self._dim = QColor(T.LED_DIM)
+        self._text = text
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        from PySide6.QtGui import QFontMetrics
+        fm = QFontMetrics(self._font)
+        self.setFixedHeight(fm.height() + 6)
+        self._fm = fm
+
+    def text(self) -> str:
+        return self._text
+
+    def setText(self, text: str) -> None:
+        if text != self._text:
+            self._text = text
+            self.update()
+
+    def setColor(self, color: str) -> None:
+        self._color = QColor(color)
+        self.update()
+
+    def minimumSizeHint(self):  # noqa: N802 - Qt の名前
+        from PySide6.QtCore import QSize
+        return QSize(self._fm.horizontalAdvance("8.888") + 8, self.height())
+
+    def paintEvent(self, _ev) -> None:  # noqa: N802 - Qt の名前
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        p.setFont(self._font)
+        r = QRectF(self.rect()).adjusted(0, 0, -4, 0)
+        align = self._align
+        p.setPen(self._dim)
+        p.drawText(r, align, _ghost(self._text))
+        p.setPen(self._color)
+        p.drawText(r, align, self._text)
+        p.end()
+
+
+class Lamp(QWidget):
+    """パネルの表示ランプ（丸い LED と英字ラベル）。"""
+
+    def __init__(self, label: str, on_color: str = T.LED, dark: bool = True) -> None:
+        super().__init__()
+        self._on = False
+        self._on_color = QColor(on_color)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        self.dot = QLabel()
+        self.dot.setFixedSize(14, 14)
+        self.text = QLabel(label)
+        self.text.setFont(T.label_font(11))
+        self._label_color = T.LED_LABEL if dark else T.LABEL
+        self._off_color = T.LED_DIM if dark else T.KEY
+        lay.addWidget(self.dot)
+        lay.addWidget(self.text)
+        self.set_on(False)
+
+    def set_on(self, on: bool, color: str | None = None) -> None:
+        self._on = on
+        c = (color or self._on_color.name()) if on else self._off_color
+        self.dot.setStyleSheet(f"background: {c}; border-radius: 7px;")
+        self.text.setStyleSheet(f"color: {(color or self._on_color.name()) if on else self._label_color};"
+                                " background: transparent;")
+
+    def is_on(self) -> bool:
+        return self._on
+
+
+class ValueDisplay(QWidget):
+    """表示窓の中の数値 1 つ（小ラベル＋7 セグメントの数字＋単位）。"""
+
+    def __init__(self, title: str, unit: str, pt: int, unit_pt: int = 22, placeholder: str = "-.---") -> None:
+        super().__init__()
+        self.placeholder = placeholder
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 4, 8, 4)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
         t = QLabel(title)
-        t.setFont(_font(14))
-        self.value = QLabel("---")
-        self.value.setFont(_font(40, True))   # 7章: 数値表示は 36pt 以上
-        self.value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        u = QLabel(unit)
-        u.setFont(_font(18))
+        t.setFont(T.label_font(11))
+        t.setStyleSheet(f"color: {T.LED_LABEL};")
+        self.value = SegmentText(pt, text=placeholder)
         row = QHBoxLayout()
+        row.setSpacing(8)
         row.addWidget(self.value, 1)
-        row.addWidget(u)
+        if unit:
+            u = QLabel(unit)
+            u.setFont(_font(unit_pt, True))
+            u.setStyleSheet(f"color: {T.LED};")
+            u.setAlignment(Qt.AlignmentFlag.AlignBottom)
+            row.addWidget(u, 0, Qt.AlignmentFlag.AlignBottom)
         lay.addWidget(t)
         lay.addLayout(row)
 
     def set(self, text: str) -> None:
-        self.value.setText(text)
+        self.value.setText(self.placeholder if text == "---" else text)
+
+
+class ModeLamps:
+    """CV / CC ランプ（電源の表示と同じく、今のモードのランプが点く）。"""
+
+    def __init__(self, cv: Lamp, cc: Lamp) -> None:
+        self.cv, self.cc = cv, cc
+        self._mode = ""
+
+    def set(self, mode: str) -> None:
+        self._mode = mode
+        self.cv.set_on(mode == "CV")
+        self.cc.set_on(mode == "CC")
+
+    def text(self) -> str:
+        return self._mode
 
 
 class IdLineEdit(QLineEdit):
@@ -104,8 +203,34 @@ class IdLineEdit(QLineEdit):
         super().__init__()
         self.setAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled, False)
         self.setInputMethodHints(Qt.InputMethodHint.ImhLatinOnly | Qt.InputMethodHint.ImhNoPredictiveText)
-        self.setFont(_font(26))
-        self.setMinimumWidth(320)
+        self.setFont(_font(24))
+        self.setMinimumWidth(240)
+
+    def set_invalid(self, bad: bool) -> None:
+        self.setProperty("invalid", bad)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+
+def section(title_en: str, title_ja: str) -> tuple[QFrame, QVBoxLayout]:
+    """本体の区画（明るいパネル＋英字と日本語の見出し）。"""
+    box = QFrame()
+    box.setObjectName("section")
+    lay = QVBoxLayout(box)
+    lay.setContentsMargins(16, 10, 16, 14)
+    lay.setSpacing(8)
+    head = QHBoxLayout()
+    en = QLabel(title_en)
+    en.setObjectName("sectionTitle")
+    en.setFont(T.label_font(11))
+    ja = QLabel(title_ja)
+    ja.setObjectName("sub")
+    ja.setFont(_font(11))
+    head.addWidget(en)
+    head.addWidget(ja)
+    head.addStretch(1)
+    lay.addLayout(head)
+    return box, lay
 
 
 class MainWindow(QMainWindow):
@@ -151,139 +276,223 @@ class MainWindow(QMainWindow):
 
     # ================================================================ 画面の組み立て
     def _build_ui(self) -> None:
+        self.setStyleSheet(T.STYLE)
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
         self.stack.addWidget(self._build_main_page())
         self.stack.addWidget(self._build_result_page())
 
-    def _build_main_page(self) -> QWidget:
-        page = QWidget()
-        root = QVBoxLayout(page)
-        root.setSpacing(8)
-
-        # --- 接続状態
-        box = QGroupBox("電源")
-        box.setFont(_font(12))
-        h = QHBoxLayout(box)
-        self.conn_label = QLabel("接続中…")
-        self.conn_label.setFont(_font(18, True))
-        self.idn_label = QLabel("")
-        self.idn_label.setFont(_font(12))
-        self.idn_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.reconnect_btn = QPushButton("再接続")
-        self.reconnect_btn.setFont(_font(16))
-        self.reconnect_btn.clicked.connect(self.connect_power_supply)
-        self.reconnect_btn.setVisible(False)
+    def _build_band(self) -> QFrame:
+        """上部の黒い帯（電源の銘板の帯に合わせる）。アプリ名と接続状態。"""
+        band = QFrame()
+        band.setObjectName("band")
+        h = QHBoxLayout(band)
+        h.setContentsMargins(20, 10, 20, 10)
+        h.setSpacing(14)
+        name = QLabel("PSU-CHARGER")
+        name.setFont(T.label_font(20))
+        sub = QLabel(f"REGULATED DC CHARGING  ·  SOC 30%  ·  v{__version__}")
+        sub.setObjectName("bandSub")
+        sub.setFont(T.label_font(10))
+        h.addWidget(name)
+        h.addWidget(sub)
+        h.addStretch(1)
+        self.lan_lamp = Lamp("LAN", on_color=T.LED)
         v = QVBoxLayout()
+        v.setSpacing(0)
+        self.conn_label = QLabel("接続中…")
+        self.conn_label.setFont(_font(14, True))
+        self.conn_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.idn_label = QLabel("")
+        self.idn_label.setObjectName("bandSub")
+        self.idn_label.setFont(_font(10))
+        self.idn_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.idn_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         v.addWidget(self.conn_label)
         v.addWidget(self.idn_label)
-        h.addLayout(v, 1)
+        self.reconnect_btn = QPushButton("再接続")
+        self.reconnect_btn.setFont(_font(14, True))
+        self.reconnect_btn.clicked.connect(self.connect_power_supply)
+        self.reconnect_btn.setVisible(False)
+        h.addLayout(v)
+        h.addWidget(self.lan_lamp)
         h.addWidget(self.reconnect_btn)
-        root.addWidget(box)
+        return band
 
-        # --- レシピ
-        box = QGroupBox("レシピ")
-        box.setFont(_font(12))
-        g = QGridLayout(box)
+    def _build_target(self) -> QFrame:
+        """左の区画: レシピ、ロット番号、製造番号。"""
+        box, lay = section("TARGET", "レシピ・ロット番号・製造番号")
+        lab = QLabel("レシピ")
+        lab.setObjectName("sub")
+        lab.setFont(_font(12))
         self.recipe_combo = QComboBox()
-        self.recipe_combo.setFont(_font(22))
-        self.recipe_combo.setMinimumWidth(360)
+        self.recipe_combo.setFont(_font(20))
         self.recipe_combo.currentIndexChanged.connect(self._on_recipe_changed)
-        self.recipe_detail = QLabel("")
-        self.recipe_detail.setFont(_font(14))
-        self.recipe_detail.setWordWrap(True)
-        self.recipe_warn = QLabel("")
-        self.recipe_warn.setFont(_font(12))
-        self.recipe_warn.setWordWrap(True)
-        self.recipe_warn.setStyleSheet(f"color: {ORANGE};")
-        self.recipe_warn.setVisible(False)
-        g.addWidget(self.recipe_combo, 0, 0)
-        g.addWidget(self.recipe_detail, 0, 1)
-        g.addWidget(self.recipe_warn, 1, 0, 1, 2)
-        g.setColumnStretch(1, 1)
-        root.addWidget(box)
+        lay.addWidget(lab)
+        lay.addWidget(self.recipe_combo)
 
-        # --- ロット番号・製造番号
-        box = QGroupBox("ロット番号・製造番号")
-        box.setFont(_font(12))
-        h = QHBoxLayout(box)
-        lot_l = QLabel("ロット番号")
-        lot_l.setFont(_font(18))
+        self.recipe_grid = QGridLayout()
+        self.recipe_grid.setHorizontalSpacing(14)
+        self.recipe_grid.setVerticalSpacing(2)
+        self._recipe_cells: dict[str, QLabel] = {}
+        items = [("CV 電圧", "cv"), ("CC 電流", "cc"), ("終了電流", "term"), ("OVP", "ovp"),
+                 ("タイマー上限", "timer"), ("容量上限", "cap"), ("開始電圧", "start"), ("ファイル版", "ver")]
+        for i, (label, key) in enumerate(items):
+            k = QLabel(label)
+            k.setObjectName("sub")
+            k.setFont(_font(11))
+            val = QLabel("-")
+            val.setFont(_font(13, True))
+            self._recipe_cells[key] = val
+            r, c = divmod(i, 2)
+            self.recipe_grid.addWidget(k, r, c * 2)
+            self.recipe_grid.addWidget(val, r, c * 2 + 1)
+        self.recipe_grid.setColumnStretch(1, 1)
+        self.recipe_grid.setColumnStretch(3, 1)
+        lay.addLayout(self.recipe_grid)
+        # 互換用（テキストでまとめて読めるように）
+        self.recipe_detail = QLabel("")
+        self.recipe_detail.setVisible(False)
+        self.recipe_warn = QLabel("")
+        self.recipe_warn.setFont(_font(11, True))
+        self.recipe_warn.setStyleSheet(f"color: {T.WARN_TEXT}; background: {T.WARN_BG}; padding: 4px;")
+        self.recipe_warn.setWordWrap(True)
+        self.recipe_warn.setVisible(False)
+        lay.addWidget(self.recipe_warn)
+
+        line = QFrame()
+        line.setFrameShape(QFrame.Shape.HLine)
+        line.setStyleSheet(f"color: {T.PANEL_LINE};")
+        lay.addWidget(line)
+
+        lab = QLabel("ロット番号")
+        lab.setObjectName("sub")
+        lab.setFont(_font(12))
         self.lot_edit = IdLineEdit()
         self.lot_edit.setText(str(self.state.get("lot", "")))
         self.lot_edit.textChanged.connect(self._on_id_changed)
         self.lot_edit.editingFinished.connect(self._save_state)
-        ser_l = QLabel("製造番号")
-        ser_l.setFont(_font(18))
+        lay.addWidget(lab)
+        lay.addWidget(self.lot_edit)
+        lab = QLabel("製造番号")
+        lab.setObjectName("sub")
+        lab.setFont(_font(12))
         self.serial_edit = IdLineEdit()
         self.serial_edit.textChanged.connect(self._on_id_changed)
         # バーコードリーダーは最後に Enter を送る。全選択しておけば読み直しで上書きされる（Q-12: 自動スタートはしない）
         self.serial_edit.returnPressed.connect(self.serial_edit.selectAll)
         self.lot_edit.returnPressed.connect(self.serial_edit.setFocus)
-        h.addWidget(lot_l)
-        h.addWidget(self.lot_edit, 1)
-        h.addSpacing(24)
-        h.addWidget(ser_l)
-        h.addWidget(self.serial_edit, 1)
-        root.addWidget(box)
+        lay.addWidget(lab)
+        lay.addWidget(self.serial_edit)
+        lay.addStretch(1)
+        return box
 
-        # --- 数値表示
-        h = QHBoxLayout()
-        self.v_disp = ValueDisplay("電圧", "V")
-        self.i_disp = ValueDisplay("電流", "A")
-        self.q_disp = ValueDisplay("充電容量", "mAh")
-        self.t_disp = ValueDisplay("経過時間", "")
-        self.m_disp = ValueDisplay("モード", "")
-        for w in (self.v_disp, self.i_disp, self.q_disp, self.t_disp, self.m_disp):
-            h.addWidget(w, 1 if w is not self.m_disp else 0)
-        root.addLayout(h)
+    def _build_display(self) -> QFrame:
+        """右の表示窓（電源の黒い表示窓と緑の 7 セグメント表示に合わせる）。"""
+        disp = QFrame()
+        disp.setObjectName("display")
+        g = QGridLayout(disp)
+        g.setContentsMargins(26, 18, 26, 18)
+        g.setHorizontalSpacing(28)
+        g.setVerticalSpacing(10)
+        self.v_disp = ValueDisplay("VOLTAGE  電圧", "V", 80, 34)
+        self.i_disp = ValueDisplay("CURRENT  電流", "A", 80, 34)
+        self.q_disp = ValueDisplay("CAPACITY  充電容量", "mAh", 36, 18, placeholder="---.-")
+        self.t_disp = ValueDisplay("TIME  経過時間", "", 36, placeholder="-:--:--")
+        cv, cc = Lamp("CV"), Lamp("CC")
+        self.m_disp = ModeLamps(cv, cc)
+        self.out_lamp = Lamp("OUTPUT")
+        self.alarm_lamp = Lamp("ALARM", on_color=T.ALARM)
+        mode_col = QVBoxLayout()
+        mode_col.addStretch(1)
+        mode_col.addWidget(cv)
+        mode_col.addWidget(cc)
+        mode_col.addStretch(1)
+        g.addWidget(self.v_disp, 0, 0)
+        g.addWidget(self.i_disp, 1, 0)
+        g.addLayout(mode_col, 0, 1, 2, 1)
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setStyleSheet(f"color: {T.DISPLAY_LINE};")
+        g.addWidget(sep, 2, 0, 1, 2)
+        low = QHBoxLayout()
+        low.setSpacing(28)
+        low.addWidget(self.q_disp, 1)
+        low.addWidget(self.t_disp, 1)
+        g.addLayout(low, 3, 0, 1, 2)
+        lamps = QHBoxLayout()
+        lamps.setSpacing(22)
+        lamps.addWidget(self.out_lamp)
+        lamps.addWidget(self.alarm_lamp)
+        lamps.addStretch(1)
+        g.addLayout(lamps, 4, 0, 1, 2)
+        g.setColumnStretch(0, 1)
+        return disp
 
-        # --- グラフ（電圧: 左軸、電流: 右軸）
-        root.addWidget(self._build_plot(), 1)
+    def _build_main_page(self) -> QWidget:
+        page = QWidget()
+        page.setObjectName("mainPage")
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(self._build_band())
 
-        # --- スタート / 停止
-        h = QHBoxLayout()
+        body = QGridLayout()
+        body.setContentsMargins(18, 16, 18, 16)
+        body.setHorizontalSpacing(16)
+        body.setVerticalSpacing(16)
+        body.addWidget(self._build_target(), 0, 0)
+        body.addWidget(self._build_display(), 0, 1)
+
+        trend, tl = section("TREND", "電圧（緑・左軸）と電流（橙・右軸）")
+        tl.addWidget(self._build_plot(), 1)
+        body.addWidget(trend, 1, 0, 1, 2)
+
+        # スタート / 停止（電源の緑の OUTPUT ボタンと、赤い ＋ 端子の色）
+        ops = QHBoxLayout()
+        ops.setSpacing(16)
         self.hint_label = QLabel("")
-        self.hint_label.setFont(_font(16, True))
-        self.hint_label.setStyleSheet(f"color: {RED};")
+        self.hint_label.setObjectName("hint")
+        self.hint_label.setFont(_font(15, True))
         self.hint_label.setWordWrap(True)
         self.start_btn = QPushButton("スタート")
-        self.start_btn.setFont(_font(28, True))
-        self.start_btn.setMinimumSize(240, 80)
-        self.start_btn.setStyleSheet(
-            f"QPushButton:enabled {{ background: {GREEN}; color: white; }}"
-            "QPushButton:disabled { background: #cccccc; color: #888888; }")
+        self.start_btn.setObjectName("startBtn")
+        self.start_btn.setFont(_font(26, True))
+        self.start_btn.setMinimumSize(260, 78)
         self.start_btn.clicked.connect(self.on_start_clicked)
         self.stop_btn = QPushButton("停止")
-        self.stop_btn.setFont(_font(28, True))
-        self.stop_btn.setMinimumSize(240, 80)
-        self.stop_btn.setStyleSheet(
-            f"QPushButton:enabled {{ background: {RED}; color: white; }}"
-            "QPushButton:disabled { background: #cccccc; color: #888888; }")
+        self.stop_btn.setObjectName("stopBtn")
+        self.stop_btn.setFont(_font(26, True))
+        self.stop_btn.setMinimumSize(260, 78)
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self.on_stop_clicked)
-        h.addWidget(self.hint_label, 1)
-        h.addWidget(self.start_btn)
-        h.addWidget(self.stop_btn)
-        root.addLayout(h)
+        ops.addWidget(self.hint_label, 1)
+        ops.addWidget(self.start_btn)
+        ops.addWidget(self.stop_btn)
+        body.addLayout(ops, 2, 0, 1, 2)
+
+        body.setColumnStretch(0, 2)
+        body.setColumnStretch(1, 3)
+        body.setRowStretch(1, 1)
+        outer.addLayout(body, 1)
         return page
 
     def _build_plot(self) -> QWidget:
-        pg.setConfigOptions(antialias=True, background="w", foreground="k")
+        pg.setConfigOptions(antialias=True, background=T.DISPLAY, foreground=T.LED_LABEL)
         self.plot = pg.PlotWidget()
-        self.plot.setMinimumHeight(180)
+        self.plot.setMinimumHeight(170)
         p1 = self.plot.getPlotItem()
-        p1.showGrid(x=True, y=True, alpha=0.3)
+        p1.showGrid(x=True, y=True, alpha=0.18)
         p1.setLabel("bottom", "経過時間", units="s")
-        p1.setLabel("left", "電圧", units="V", color="#1f5fbf")
+        p1.setLabel("left", "電圧", units="V", color=T.LED)
         p1.showAxis("right")
-        p1.setLabel("right", "電流", units="A", color="#d9480f")
+        p1.setLabel("right", "電流", units="A", color=T.AMBER)
         self.vb2 = pg.ViewBox()
         p1.scene().addItem(self.vb2)
         p1.getAxis("right").linkToView(self.vb2)
         self.vb2.setXLink(p1)
-        self.v_curve = p1.plot(pen=pg.mkPen("#1f5fbf", width=2), name="電圧")
-        self.i_curve = pg.PlotCurveItem(pen=pg.mkPen("#d9480f", width=2), name="電流")
+        self.v_curve = p1.plot(pen=pg.mkPen(T.LED, width=2.5), name="電圧")
+        self.i_curve = pg.PlotCurveItem(pen=pg.mkPen(T.AMBER, width=2), name="電流")
         self.vb2.addItem(self.i_curve)
 
         def sync() -> None:
@@ -297,37 +506,59 @@ class MainWindow(QMainWindow):
         return self.plot
 
     def _build_result_page(self) -> QWidget:
+        """結果画面: 画面全体を OK の緑 / NG の赤にし、中央に表示窓風の大きな OK / NG。"""
         page = QWidget()
         page.setObjectName("resultBg")
         page.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.result_page = page
         lay = QVBoxLayout(page)
         lay.setContentsMargins(40, 30, 40, 30)
+        lay.setSpacing(14)
+
+        win = QFrame()
+        win.setObjectName("display")
+        wl = QHBoxLayout(win)
+        wl.setContentsMargins(40, 10, 40, 10)
+        # 判定は離れても読み違えないよう、7 セグメントではなく太字で大きく出す
         self.res_big = QLabel("")
-        self.res_big.setFont(_font(160, True))
+        self.res_big.setFont(_font(150, True))
         self.res_big.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.res_big.setMinimumWidth(520)
+        wl.addWidget(self.res_big)
+        self.res_window = win
+
         self.res_reason = QLabel("")
         self.res_reason.setFont(_font(40, True))
         self.res_reason.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.res_reason.setWordWrap(True)
         self.res_ids = QLabel("")
-        self.res_ids.setFont(_font(28))
+        self.res_ids.setFont(_font(28, True))
         self.res_ids.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.res_info = QLabel("")
         self.res_info.setFont(_font(22))
         self.res_info.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.res_info.setWordWrap(True)
+        self.res_note = QLabel("")
+        self.res_note.setFont(_font(18, True))
+        self.res_note.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.res_note.setWordWrap(True)
         self.res_warn = QLabel("")
-        self.res_warn.setFont(_font(18, True))
+        self.res_warn.setObjectName("warnBox")
+        self.res_warn.setFont(_font(16, True))
         self.res_warn.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.res_warn.setWordWrap(True)
-        self.res_warn.setStyleSheet("background: #fff3c4; color: #5a3d00; padding: 8px;")
         self.confirm_btn = QPushButton("確認")
-        self.confirm_btn.setFont(_font(32, True))
-        self.confirm_btn.setMinimumSize(320, 100)
+        self.confirm_btn.setFont(_font(30, True))
+        self.confirm_btn.setMinimumSize(340, 96)
         self.confirm_btn.clicked.connect(self.on_confirm_clicked)
+
         lay.addStretch(1)
-        for w in (self.res_big, self.res_reason, self.res_ids, self.res_info, self.res_warn):
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(win)
+        row.addStretch(1)
+        lay.addLayout(row)
+        for w in (self.res_reason, self.res_ids, self.res_info, self.res_note, self.res_warn):
             lay.addWidget(w)
         lay.addStretch(1)
         row = QHBoxLayout()
@@ -369,7 +600,7 @@ class MainWindow(QMainWindow):
             self.recipe_combo.setCurrentIndex(idx if idx >= 0 else 0)
         if self.recipe_error:
             warn.insert(0, self.recipe_error)
-            self.recipe_warn.setStyleSheet(f"color: {RED}; font-weight: bold;")
+            self.recipe_warn.setStyleSheet(f"color: {T.ALARM}; font-weight: bold;")
         self.recipe_warn.setText("\n".join(warn))
         self.recipe_warn.setVisible(bool(warn))
         self.recipe_combo.blockSignals(False)
@@ -382,15 +613,21 @@ class MainWindow(QMainWindow):
 
     def _show_recipe(self) -> None:
         r = self.current_recipe()
+        cells = self._recipe_cells
         if r is None:
             self.recipe_detail.setText("")
+            for c in cells.values():
+                c.setText("-")
             return
-        self.recipe_detail.setText(
-            f"CV 電圧 {r.cv_voltage_V:.3f} V　CC 電流 {r.cc_current_A:.3f} A　終了電流 {r.term_current_A:.3f} A　"
-            f"OVP {r.ovp_V:.3f} V\n"
-            f"タイマー上限 {r.timer_limit_min:g} 分　充電容量上限 {r.capacity_limit_mAh:g} mAh　"
-            f"開始電圧 {r.start_voltage_min_V:.3f}〜{r.start_voltage_max_V:.3f} V　"
-            f"（レシピファイル版 {self.book.file_version}）")
+        values = {
+            "cv": f"{r.cv_voltage_V:.3f} V", "cc": f"{r.cc_current_A:.3f} A",
+            "term": f"{r.term_current_A:.3f} A", "ovp": f"{r.ovp_V:.3f} V",
+            "timer": f"{r.timer_limit_min:g} 分", "cap": f"{r.capacity_limit_mAh:g} mAh",
+            "start": f"{r.start_voltage_min_V:.2f}〜{r.start_voltage_max_V:.2f} V", "ver": self.book.file_version,
+        }
+        for k, v in values.items():
+            cells[k].setText(v)
+        self.recipe_detail.setText("　".join(values.values()))
 
     # ================================================================ 状態の保存
     def _save_state(self) -> None:
@@ -408,7 +645,7 @@ class MainWindow(QMainWindow):
         for edit, check in ((self.lot_edit, check_lot), (self.serial_edit, check_serial)):
             text = edit.text().strip()
             bad = text != "" and check(text) is not None
-            edit.setStyleSheet(f"border: 3px solid {RED};" if bad else "")
+            edit.set_invalid(bad)
         self.update_start_enabled()
 
     def _recheck_log_dir(self) -> None:
@@ -455,6 +692,9 @@ class MainWindow(QMainWindow):
         self.conn_label.setText(text)
         self.conn_label.setStyleSheet(f"color: {color};")
         self.idn_label.setText(idn)
+        # 電源のパネルと同じく、つながっていれば LAN ランプ、異常なら ALARM ランプを点ける
+        self.lan_lamp.set_on(color == GREEN)
+        self.alarm_lamp.set_on(color == RED)
 
     def connect_power_supply(self) -> None:
         if self.config_error or self.connecting or self.session is not None:
@@ -581,6 +821,7 @@ class MainWindow(QMainWindow):
         self.serial_edit.setReadOnly(charging)
         self.reconnect_btn.setEnabled(not charging)
         self.stop_btn.setEnabled(charging)
+        self.out_lamp.set_on(charging)
         if charging:
             self.stop_btn.setFocus()
         self.update_start_enabled()
@@ -626,17 +867,21 @@ class MainWindow(QMainWindow):
     # ================================================================ 結果（F-07）
     def _show_result(self, sr: SessionResult) -> None:
         r = sr.result
-        color = GREEN if r.ok else RED
+        color = T.OK if r.ok else T.NG
         self.result_page.setStyleSheet(f"QWidget#resultBg {{ background: {color}; }}")
-        for w in (self.res_big, self.res_reason, self.res_ids, self.res_info):
+        for w in (self.res_reason, self.res_ids, self.res_info, self.res_note):
             w.setStyleSheet("color: white; background: transparent;")
-        self.res_big.setText("OK" if r.ok else "NG")
+        text = "OK" if r.ok else "NG"
+        self.res_big.setText(text)
+        self.res_big.setStyleSheet(f"color: {T.LED if r.ok else T.NG_LED}; background: transparent;")
         self.res_reason.setText("" if r.ok else r.reason)
         self.res_reason.setVisible(not r.ok)
         lot, serial = self.lot_edit.text().strip(), self.serial_edit.text().strip()
         self.res_ids.setText(f"ロット番号 {lot}　　製造番号 {serial}")
         self.res_info.setText(f"充電時間 {format_elapsed(r.duration_s)}　　充電容量 {r.capacity_mAh:.1f} mAh"
                               + (f"\n{r.detail}" if (r.detail and not r.ok) else ""))
+        self.res_note.setText("電源の出力は OFF です。電池を外してから［確認］を押してください。" if r.ok else
+                              "この電池は出荷せず、NG 品として分けてください。")
         self.res_warn.setText("\n".join(sr.warnings))
         self.res_warn.setVisible(bool(sr.warnings))
         self.stack.setCurrentIndex(1)
