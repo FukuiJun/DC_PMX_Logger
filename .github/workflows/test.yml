@@ -3,6 +3,7 @@ name: test
 on:
   push:
     branches: [main]
+    tags: ["v*"]          # v1.0.0 などのタグをプッシュするとリリースを作る
   pull_request:
   workflow_dispatch:
 
@@ -104,3 +105,50 @@ jobs:
           name: PSU-Charger-${{ github.event.pull_request.head.sha || github.sha }}
           path: dist/PSU-Charger/
           retention-days: 30
+
+  release:
+    name: GitHub リリース
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-exe
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: タグとアプリ版（psu_charger/__init__.py）が一致するか確かめる
+        id: ver
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          app=$(python3 -c "import re;print(re.search(r'__version__ = \"(.+?)\"', open('psu_charger/__init__.py', encoding='utf-8').read()).group(1))")
+          if [ "v${app}" != "${tag}" ]; then
+            echo "::error::タグ ${tag} とアプリ版 ${app} が一致しません"; exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+      - name: リリースノートを CHANGELOG.md から取り出す
+        run: |
+          awk -v t="## ${{ steps.ver.outputs.tag }}" '
+            index($0, t) == 1 { on = 1; next }
+            on && /^## / { exit }
+            on { print }' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::CHANGELOG.md に ${{ steps.ver.outputs.tag }} の項目がありません"; exit 1
+          fi
+          cat notes.md
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: PSU-Charger-${{ github.sha }}
+          path: PSU-Charger
+
+      - name: zip にしてリリースを作る
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ steps.ver.outputs.tag }}"
+          zip -qr "PSU-Charger-${tag}.zip" PSU-Charger
+          # タグに - が入る（v1.1.0-rc.1 など）ときはプレリリースにする
+          pre=""; case "$tag" in *-*) pre="--prerelease";; esac
+          gh release create "$tag" "PSU-Charger-${tag}.zip" --title "PSU-Charger ${tag}" --notes-file notes.md --verify-tag $pre
