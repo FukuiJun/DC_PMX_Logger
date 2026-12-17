@@ -90,13 +90,24 @@ class SegmentText(QWidget):
         fm = QFontMetrics(self._font)
         self.setFixedHeight(fm.height() + 6)
         self._fm = fm
+        self._min_w = 0
+        self._fit(text or "8.888")
 
     def text(self) -> str:
         return self._text
 
+    def _fit(self, text: str) -> None:
+        """全桁が見切れずに入る幅を最小幅にする（桁が増えたら広げる）。"""
+        w = max(self._fm.horizontalAdvance(text), self._fm.horizontalAdvance(_ghost(text))) + 8
+        if w > self._min_w:
+            self._min_w = w
+            self.setMinimumWidth(w)
+            self.updateGeometry()
+
     def setText(self, text: str) -> None:
         if text != self._text:
             self._text = text
+            self._fit(text)
             self.update()
 
     def setColor(self, color: str) -> None:
@@ -105,7 +116,7 @@ class SegmentText(QWidget):
 
     def minimumSizeHint(self):  # noqa: N802 - Qt の名前
         from PySide6.QtCore import QSize
-        return QSize(self._fm.horizontalAdvance("8.888") + 8, self.height())
+        return QSize(self._min_w, self.height())
 
     def paintEvent(self, _ev) -> None:  # noqa: N802 - Qt の名前
         p = QPainter(self)
