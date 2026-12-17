@@ -90,13 +90,24 @@ class SegmentText(QWidget):
         fm = QFontMetrics(self._font)
         self.setFixedHeight(fm.height() + 6)
         self._fm = fm
+        self._min_w = 0
+        self._fit(text or "8.888")
 
     def text(self) -> str:
         return self._text
 
+    def _fit(self, text: str) -> None:
+        """全桁が見切れずに入る幅を最小幅にする（桁が増えたら広げる）。"""
+        w = max(self._fm.horizontalAdvance(text), self._fm.horizontalAdvance(_ghost(text))) + 8
+        if w > self._min_w:
+            self._min_w = w
+            self.setMinimumWidth(w)
+            self.updateGeometry()
+
     def setText(self, text: str) -> None:
         if text != self._text:
             self._text = text
+            self._fit(text)
             self.update()
 
     def setColor(self, color: str) -> None:
@@ -105,7 +116,7 @@ class SegmentText(QWidget):
 
     def minimumSizeHint(self):  # noqa: N802 - Qt の名前
         from PySide6.QtCore import QSize
-        return QSize(self._fm.horizontalAdvance("8.888") + 8, self.height())
+        return QSize(self._min_w, self.height())
 
     def paintEvent(self, _ev) -> None:  # noqa: N802 - Qt の名前
         p = QPainter(self)
@@ -323,31 +334,31 @@ class MainWindow(QMainWindow):
         box, lay = section("TARGET", "レシピ・ロット番号・製造番号")
         lab = QLabel("レシピ")
         lab.setObjectName("sub")
-        lab.setFont(_font(12))
+        lab.setFont(_font(14))
         self.recipe_combo = QComboBox()
         self.recipe_combo.setFont(_font(20))
         self.recipe_combo.currentIndexChanged.connect(self._on_recipe_changed)
         lay.addWidget(lab)
         lay.addWidget(self.recipe_combo)
 
+        # レシピの中身は左の列の空きを使って大きめに出す（作業者が目で確かめやすいように）
         self.recipe_grid = QGridLayout()
-        self.recipe_grid.setHorizontalSpacing(14)
-        self.recipe_grid.setVerticalSpacing(2)
+        self.recipe_grid.setContentsMargins(4, 10, 4, 10)
+        self.recipe_grid.setHorizontalSpacing(24)
+        self.recipe_grid.setVerticalSpacing(6)
         self._recipe_cells: dict[str, QLabel] = {}
-        items = [("CV 電圧", "cv"), ("CC 電流", "cc"), ("終了電流", "term"), ("OVP", "ovp"),
-                 ("タイマー上限", "timer"), ("容量上限", "cap"), ("開始電圧", "start"), ("ファイル版", "ver")]
+        items = [("CV 電圧", "cv"), ("CC 電流", "cc"), ("終了電流", "term"), ("開始電圧", "start"),
+                 ("タイマー上限", "timer"), ("容量上限", "cap"), ("OVP", "ovp"), ("ファイル版", "ver")]
         for i, (label, key) in enumerate(items):
             k = QLabel(label)
             k.setObjectName("sub")
-            k.setFont(_font(11))
+            k.setFont(_font(15))
             val = QLabel("-")
-            val.setFont(_font(13, True))
+            val.setFont(_font(22, True))
             self._recipe_cells[key] = val
-            r, c = divmod(i, 2)
-            self.recipe_grid.addWidget(k, r, c * 2)
-            self.recipe_grid.addWidget(val, r, c * 2 + 1)
+            self.recipe_grid.addWidget(k, i, 0)
+            self.recipe_grid.addWidget(val, i, 1)
         self.recipe_grid.setColumnStretch(1, 1)
-        self.recipe_grid.setColumnStretch(3, 1)
         lay.addLayout(self.recipe_grid)
         # 互換用（テキストでまとめて読めるように）
         self.recipe_detail = QLabel("")
@@ -366,7 +377,7 @@ class MainWindow(QMainWindow):
 
         lab = QLabel("ロット番号")
         lab.setObjectName("sub")
-        lab.setFont(_font(12))
+        lab.setFont(_font(14))
         self.lot_edit = IdLineEdit()
         self.lot_edit.setText(str(self.state.get("lot", "")))
         self.lot_edit.textChanged.connect(self._on_id_changed)
@@ -375,7 +386,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.lot_edit)
         lab = QLabel("製造番号")
         lab.setObjectName("sub")
-        lab.setFont(_font(12))
+        lab.setFont(_font(14))
         self.serial_edit = IdLineEdit()
         self.serial_edit.textChanged.connect(self._on_id_changed)
         # バーコードリーダーは最後に Enter を送る。全選択しておけば読み直しで上書きされる（Q-12: 自動スタートはしない）
@@ -475,17 +486,14 @@ class MainWindow(QMainWindow):
         outer.setSpacing(0)
         outer.addWidget(self._build_band())
 
-        body = QGridLayout()
+        body = QHBoxLayout()
         body.setContentsMargins(18, 16, 18, 16)
-        body.setHorizontalSpacing(16)
-        body.setVerticalSpacing(16)
-        body.addWidget(self._build_target(), 0, 0)
-        body.addWidget(self._build_display(), 0, 1)
+        body.setSpacing(16)
 
-        trend, tl = section("TREND", "電圧（緑・左軸）と電流（橙・右軸）")
-        tl.addWidget(self._build_plot(), 1)
-        body.addWidget(trend, 1, 0, 1, 2)
-
+        # 左の列: レシピ・ロット番号・製造番号、その下にスタート / 停止
+        left = QVBoxLayout()
+        left.setSpacing(12)
+        left.addWidget(self._build_target(), 1)
         # スタート / 停止（電源の緑の OUTPUT ボタンと、赤い ＋ 端子の色）
         ops = QHBoxLayout()
         ops.setSpacing(16)
@@ -496,12 +504,12 @@ class MainWindow(QMainWindow):
         self.start_btn = QPushButton("スタート")
         self.start_btn.setObjectName("startBtn")
         self.start_btn.setFont(_font(26, True))
-        self.start_btn.setMinimumSize(260, 78)
+        self.start_btn.setMinimumSize(200, 78)
         self.start_btn.clicked.connect(self.on_start_clicked)
         self.stop_btn = QPushButton("停止")
         self.stop_btn.setObjectName("stopBtn")
         self.stop_btn.setFont(_font(26, True))
-        self.stop_btn.setMinimumSize(260, 78)
+        self.stop_btn.setMinimumSize(200, 78)
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self.on_stop_clicked)
         self.res_warn = QLabel("")
@@ -512,24 +520,42 @@ class MainWindow(QMainWindow):
         self.confirm_btn = QPushButton("確認")
         self.confirm_btn.setObjectName("confirmBtn")
         self.confirm_btn.setFont(_font(26, True))
-        self.confirm_btn.setMinimumSize(536, 78)
+        self.confirm_btn.setMinimumHeight(78)
         self.confirm_btn.setVisible(False)
         self.confirm_btn.clicked.connect(self.on_confirm_clicked)
-        hints = QVBoxLayout()
-        hints.setSpacing(6)
-        hints.addWidget(self.res_warn)
-        hints.addWidget(self.hint_label)
-        ops.addLayout(hints, 1)
-        ops.addWidget(self.start_btn)
-        ops.addWidget(self.stop_btn)
-        ops.addWidget(self.confirm_btn)
-        body.addLayout(ops, 2, 0, 1, 2)
+        left.addWidget(self.res_warn)
+        left.addWidget(self.hint_label)
+        ops = QHBoxLayout()
+        ops.setSpacing(16)
+        ops.addWidget(self.start_btn, 1)
+        ops.addWidget(self.stop_btn, 1)
+        ops.addWidget(self.confirm_btn, 1)
+        left.addLayout(ops)
 
-        body.setColumnStretch(0, 2)
-        body.setColumnStretch(1, 3)
-        body.setRowStretch(1, 1)
+        # 右の列: 表示窓、その下にグラフ
+        right = QVBoxLayout()
+        right.setSpacing(16)
+        right.addWidget(self._build_display())
+        right.addWidget(self._build_trend(), 1)
+
+        body.addLayout(left, 2)
+        body.addLayout(right, 3)
         outer.addLayout(body, 1)
         return page
+
+    def _build_trend(self) -> QFrame:
+        """表示窓の下のグラフ（表示窓と同じ黒地）。"""
+        box = QFrame()
+        box.setObjectName("display")
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(16, 10, 16, 10)
+        lay.setSpacing(4)
+        t = QLabel("TREND  電圧（緑・左軸）と電流（橙・右軸）")
+        t.setFont(T.label_font(11))
+        t.setStyleSheet(f"color: {T.LED_LABEL};")
+        lay.addWidget(t)
+        lay.addWidget(self._build_plot(), 1)
+        return box
 
     def _build_plot(self) -> QWidget:
         pg.setConfigOptions(antialias=True, background=T.DISPLAY, foreground=T.LED_LABEL)
